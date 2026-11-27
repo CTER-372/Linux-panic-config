@@ -1,0 +1,1 @@
+# Linux-panic-config
