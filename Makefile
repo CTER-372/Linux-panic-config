@@ -2,7 +2,7 @@
 # Point KDIR at a specific kernel source tree to build for other versions:
 #   make KDIR=/path/to/linux-5.10
 KDIR ?= /lib/modules/$(shell uname -r)/build
-obj-m := linux_panic.ko
+obj-m := linux_panic.o
 
 all:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) modules
