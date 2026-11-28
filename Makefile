@@ -2,15 +2,18 @@
 # Point KDIR at a specific kernel source tree to build for other versions:
 #   make KDIR=/path/to/linux-5.10
 KDIR ?= /lib/modules/$(shell uname -r)/build
-obj-m := linux_panic.ko
 
+ifneq ($(KERNELRELEASE),)
+# --- kbuild section: invoked by the kernel's own Makefile (M=<this dir>) ---
+obj-m := linux_panic.o
+else
+# --- user-facing targets --------------------------------------------------
 all:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) modules
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) clean
 
-# Build for a specific source tree (run make modules_prepare there first)
 build: all
 
 install:
@@ -27,3 +30,4 @@ test:
 	echo 1 > /sys/module/linux_panic/parameters/test
 
 .PHONY: all clean build install load unload test
+endif
