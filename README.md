@@ -5,6 +5,63 @@
 
 用户态此时已经不可信，所以全部绘制都在**内核态**完成；画完之后内核照常停机（halt），屏幕一直留在那里等人工处理。
 
+## 直接运行
+
+仓库现在包含实际交付物：
+
+- `linux-panic`：可执行命令，负责构建、加载、预览、查看状态和卸载。
+- `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko`：已经编译好的实际内核模块。
+
+```sh
+chmod +x linux-panic
+
+# 查看当前内核以及是否有匹配的预编译模块
+./linux-panic status
+
+# 在本机或虚拟机的文本控制台执行：自动选择/构建 .ko、加载并安全预览
+sudo ./linux-panic test
+```
+
+`test` 使用假日志画蓝屏，默认 3 秒后恢复原屏幕，**不会真的让系统 panic**。预览结束后模块仍保持加载，真正 panic 时会继续生效。
+
+也可以分步操作：
+
+```sh
+./linux-panic build                 # 为当前内核生成 linux_panic.ko
+sudo ./linux-panic load             # 加载模块
+sudo ./linux-panic test             # 安全预览
+sudo ./linux-panic unload           # 卸载模块
+```
+
+注意：`.ko` 不是能直接 `./linux_panic.ko` 运行的普通应用，它是通过 `insmod` 加载进内核的程序；`linux-panic` 已经把这一步封装好。
+
+## 预编译 .ko 与版本匹配
+
+当前提供的二进制：
+
+| 文件 | 目标内核 `uname -r` | 架构 | GCC |
+| --- | --- | --- | --- |
+| `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko` | `6.8.0-151-generic` | x86_64 | 13.3.0 |
+
+SHA-256：`a7fc1a12ea8016926372ebc14cd99bb690ad9792656a52c323ddb7af074f18f3`
+
+内核模块**必须匹配目标机器的内核版本、架构和 vermagic**，不存在一个能直接装进所有 Linux 内核的通用 `.ko`。可用以下命令检查：
+
+```sh
+uname -r
+modinfo -F vermagic prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko
+```
+
+如果版本不一致，`linux-panic` 会改用本机构建。Debian/Ubuntu 可先安装构建依赖：
+
+```sh
+sudo apt update
+sudo apt install -y build-essential kmod linux-headers-$(uname -r)
+./linux-panic build
+```
+
+预编译模块未签名；启用 Secure Boot 且禁止未签名模块的机器需要先签名，或在测试虚拟机中关闭 Secure Boot。
+
 ## 效果
 
 ```
@@ -136,4 +193,7 @@ sudo sysctl -w kernel.panic_on_oops=1
 ## 文件
 
 - `linux_panic.c` — 模块源码（panic 通知、日志抓取、vc 绘制、测试模式）
+- `linux_panic.ko` — 本机构建产物（被 `.gitignore` 排除）
+- `linux-panic` — 可执行的一键构建、加载、预览和卸载工具
+- `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko` — 已编译并随仓库提供的模块
 - `Makefile` — 外部模块构建脚本

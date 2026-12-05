@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Build, load and safely preview the linux_panic kernel module.
+set -euo pipefail
+
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+MODULE_NAME="linux_panic"
+LOCAL_MODULE="${ROOT_DIR}/${MODULE_NAME}.ko"
+KERNEL_RELEASE="$(uname -r)"
+ARCH="$(uname -m)"
+PREBUILT_MODULE="${ROOT_DIR}/prebuilt/${MODULE_NAME}-${KERNEL_RELEASE}-${ARCH}.ko"
+SELECTED_MODULE=""
+
+usage() {
+	cat <<EOF
+Usage: $0 <command> [module parameters]
+
+Commands:
+  build       Build linux_panic.ko for the running kernel
+  load        Build if needed, then load the module (root required)
+  test        Load if needed and show a safe blue-screen preview
+  status      Show kernel, module and prebuilt-binary status
+  unload      Unload the module (root required)
+  help        Show this help
+
+Examples:
+  $0 build
+  sudo $0 test
+  sudo $0 load title="SYSTEM CRASH" log_lines=40
+  sudo $0 unload
+
+Environment:
+  KDIR=/path/to/kernel/build  Use a specific kernel build tree for build
+
+The preview uses dummy data and does not panic the machine. Run it on the
+machine's local text console (or a VM console), not over an SSH session.
+EOF
+}
+
+info() {
+	printf '[linux-panic] %s\n' "$*"
+}
+
+fail() {
+	printf '[linux-panic] error: %s\n' "$*" >&2
+	exit 1
+}
+
+require_root() {
+	if (( EUID != 0 )); then
+		fail "this command needs root; run: sudo $0 $*"
+	fi
+}
+
+require_tools() {
+	local tool
+	for tool in "$@"; do
+		command -v "$tool" >/dev/null 2>&1 ||
+			fail "missing '$tool'. On Debian/Ubuntu: sudo apt install kmod build-essential linux-headers-\$(uname -r)"
+	done
+}
+
+is_loaded() {
+	[[ -d "/sys/module/${MODULE_NAME}" ]]
+}
+
+module_vermagic() {
+	local module="$1"
+	modinfo -F vermagic "$module" 2>/dev/null | awk '{print $1}'
+}
+
+module_matches_kernel() {
+	local module="$1"
+	[[ -f "$module" ]] || return 1
+	[[ "$(module_vermagic "$module")" == "$KERNEL_RELEASE" ]]
+}
+
+build_module() {
+	require_tools make gcc modinfo
+	if [[ ! -e "${KDIR:-/lib/modules/${KERNEL_RELEASE}/build}" ]]; then
+		fail "kernel headers not found. Debian/Ubuntu: sudo apt install linux-headers-\$(uname -r) build-essential kmod"
+	fi
+	if [[ -n "${KDIR:-}" ]]; then
+		info "building with ${KDIR}"
+		make -C "$ROOT_DIR" "KDIR=${KDIR}"
+	else
+		info "building for ${KERNEL_RELEASE} (${ARCH})"
+		make -C "$ROOT_DIR"
+	fi
+	if [[ -z "${KDIR:-}" ]]; then
+		module_matches_kernel "$LOCAL_MODULE" ||
+			fail "built module does not match the running kernel; vermagic: $(module_vermagic "$LOCAL_MODULE")"
+	fi
+	info "built ${LOCAL_MODULE}"
+}
+
+select_module() {
+	require_tools modinfo insmod
+	if module_matches_kernel "$LOCAL_MODULE"; then
+		SELECTED_MODULE="$LOCAL_MODULE"
+		return
+	fi
+	if module_matches_kernel "$PREBUILT_MODULE"; then
+		SELECTED_MODULE="$PREBUILT_MODULE"
+		info "using matching prebuilt module: ${SELECTED_MODULE}"
+		return
+	fi
+	build_module
+	module_matches_kernel "$LOCAL_MODULE" ||
+		fail "built module does not match ${KERNEL_RELEASE}; set KDIR correctly or run '$0 build'"
+	SELECTED_MODULE="$LOCAL_MODULE"
+}
+
+load_module() {
+	if is_loaded; then
+		info "module is already loaded"
+		return
+	fi
+	require_root load
+	select_module
+	info "loading ${SELECTED_MODULE}"
+	insmod "$SELECTED_MODULE" "$@"
+	info "module loaded; safe preview: sudo $0 test"
+}
+
+test_module() {
+	require_root test
+	if ! is_loaded; then
+		load_module
+	fi
+	info "rendering a safe preview on the active text console"
+	printf '1\n' > "/sys/module/${MODULE_NAME}/parameters/test"
+	info "preview request completed (default: console restored after 3000 ms)"
+}
+
+show_status() {
+	local loaded="no"
+	local local_state="missing"
+	local prebuilt_state="missing"
+
+	is_loaded && loaded="yes"
+	if [[ -f "$LOCAL_MODULE" ]]; then
+		if command -v modinfo >/dev/null 2>&1; then
+			local_state="$(module_vermagic "$LOCAL_MODULE")"
+		else
+			local_state="present"
+		fi
+	fi
+	[[ -f "$PREBUILT_MODULE" ]] && prebuilt_state="$PREBUILT_MODULE"
+
+	printf 'Kernel:          %s\n' "$KERNEL_RELEASE"
+	printf 'Architecture:    %s\n' "$ARCH"
+	printf 'Module loaded:   %s\n' "$loaded"
+	printf 'Local build:     %s\n' "$local_state"
+	printf 'Matching binary: %s\n' "$prebuilt_state"
+}
+
+unload_module() {
+	require_root unload
+	require_tools rmmod
+	if ! is_loaded; then
+		info "module is not loaded"
+		return
+	fi
+	rmmod "$MODULE_NAME"
+	info "module unloaded"
+}
+
+case "${1:-help}" in
+	build)
+		shift
+		[[ $# -eq 0 ]] || fail "build takes no arguments"
+		build_module
+		;;
+	load)
+		shift
+		load_module "$@"
+		;;
+	test)
+		shift
+		[[ $# -eq 0 ]] || fail "test takes no arguments; pass parameters to 'load'"
+		test_module
+		;;
+	status)
+		shift
+		[[ $# -eq 0 ]] || fail "status takes no arguments"
+		show_status
+		;;
+	unload)
+		shift
+		[[ $# -eq 0 ]] || fail "unload takes no arguments"
+		unload_module
+		;;
+	help|-h|--help)
+		usage
+		;;
+	*)
+		usage >&2
+		fail "unknown command: $1"
+		;;
+esac

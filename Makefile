@@ -13,7 +13,8 @@ all:
 	$(MAKE) -C $(KDIR) M=$(PWD) modules
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(PWD) clean
+	$(RM) *.o *.ko *.mod *.mod.c Module.symvers modules.order .*.cmd
+	$(RM) -r .tmp_versions
 
 install:
 	$(MAKE) -C $(KDIR) M=$(PWD) modules_install
