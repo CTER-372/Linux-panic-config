@@ -1,1 +1,139 @@
 # Linux-panic-config
+
+给 Linux 内核崩溃（panic）加一块"蓝屏"：内核在 panic 时直接接管当前的文本虚拟终端，
+整屏画成 Windows XP/Win7 风格的老式蓝屏，显示标题、panic 信息、错误代码、内核日志尾部和系统版本。
+
+用户态此时已经不可信，所以全部绘制都在**内核态**完成；画完之后内核照常停机（halt），屏幕一直留在那里等人工处理。
+
+## 效果
+
+```
+                       Your System Has Stopped
+
+      A fatal kernel error was detected and the system has been stopped
+                            to prevent damage.
+
+>>> FATAL ERROR
+    Kernel panic - not syncing: VFS: Unable to mount root fs
+    error code: Oops: 0000 [#1] SMP
+
+>>> KERNEL LOG (last 32 lines)
+    [    0.000000] Linux version 5.10.0 ...
+    ...
+
+>>> SYSTEM
+kernel : 5.10.0 x86_64
+host   : myhost
+uptime : 0 days 00:03:12
+
+   Do not power off. A technician must inspect the log above ...
+```
+
+## 原理
+
+- 通过 `atomic_notifier_chain_register(&panic_notifier_list, ...)` 注册 panic 回调；
+  该回调在 `kmsg_dump(KMSG_DUMP_PANIC)` **之前**执行，因此在回调里主动用
+  `kmsg_dump_rewind()` / `kmsg_dump_get_line()` 迭代 printk 环形缓冲区，抓取日志尾部。
+- 通过 `fg_console` / `vc_cons[]` 取得当前前台文本终端，直接写 `vc->vc_screenbuf`
+  对应的 `vc_origin` 显存（`char | (attr << 8)`），最后调用导出的
+  `update_region()` 刷新到屏幕。
+- 颜色使用内核 VT 的 4 位色号：`0` 黑、`1` 红、`2` 品红、`3` 青、`4` 绿、`5` 蓝、`6` 黄、`7` 白。
+  默认 `fg_color=7`（白）、`bg_color=5`（蓝）。
+
+## 支持的内核版本
+
+代码针对 **4.6 – 6.x** 做了版本适配，并用真实内核源码在 **4.19 / 5.10 / 6.8** 三个版本上编译验证
+（覆盖两条光标 API 分支和两条 kmsg 迭代器分支）：
+
+- 光标位置：`vc->vc_x/vc_y`（≤ 5.9）、`vc->state.x/y`（≥ 5.10）
+- 日志迭代器：5.13 起把状态从 `struct kmsg_dumper` 换成 `struct kmsg_dump_iter`
+- `update_region`、`panic_notifier_list`、`fg_console`、`vc_cons` 在 4.6 / 4.19 / 5.10 / 6.6 均已导出
+
+## 构建
+
+需要目标内核的头文件或源码树（`CONFIG_MODULES=y`、`CONFIG_VT=y`）：
+
+```sh
+# 针对当前运行的内核
+make
+
+# 针对指定内核源码树（先在源码树里执行 make modules_prepare）
+make KDIR=/path/to/linux-5.10
+```
+
+产物：`linux_panic.ko`
+
+## 加载 / 卸载
+
+```sh
+sudo insmod linux_panic.ko
+sudo rmmod linux_panic
+```
+
+加载成功后 `dmesg` 会打印 `linux_panic: armed (...)`。
+
+## 模块参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `title` | `Your System Has Stopped` | 顶部大标题 |
+| `message` | 一段说明文字 | 标题下方的说明 |
+| `fg_color` | `7`（白） | 前景色，0–7 见上文色号 |
+| `bg_color` | `5`（蓝） | 背景色，0–7 |
+| `log_lines` | `32` | 显示的内核日志行数（0–64） |
+| `show_log` | `1` | 是否显示日志段 |
+| `show_system` | `1` | 是否显示系统信息段 |
+| `test_delay` | `3000` | 测试模式下停留毫秒数 |
+| `test_restore` | `1` | 测试模式结束后是否恢复原屏幕 |
+
+加载时指定：
+
+```sh
+sudo insmod linux_panic.ko title="SYSTEM CRASH" bg_color=5 fg_color=7 log_lines=40
+```
+
+运行时可改（下一次绘制生效）：
+
+```sh
+echo "SYSTEM CRASH" | sudo tee /sys/module/linux_panic/parameters/title
+```
+
+## 安全测试（不会真的 panic）
+
+```sh
+sudo insmod linux_panic.ko
+echo 1 | sudo tee /sys/module/linux_panic/parameters/test
+```
+
+会用假数据整屏画一次蓝屏，`test_delay` 毫秒后自动恢复原来的屏幕内容。
+想让它一直留着看效果：`test_restore=0`。
+
+## 真实触发蓝屏
+
+仅用于测试机，请先保存工作：
+
+```sh
+# SysRq 立即 panic（最直接）
+echo c | sudo tee /proc/sysrq-trigger
+
+# 或者让 oops 直接 panic
+sudo sysctl -w kernel.panic_on_oops=1
+```
+
+内核 panic 后，蓝屏会一直停留（`panic` 默认不重启），需要人工复位/断电。
+
+## 限制
+
+- 只对**文本虚拟控制台**生效。如果崩溃时是 X/Wayland 通过 DRM/fbcon 独占显示，
+  文本控制台不可见，`update_region()` 的可见性检查会跳过绘制（不会破坏图形画面），
+  此时蓝屏只能在切回文本终端或串口控制台时看到。
+- 崩溃时如果控制台被其它 CPU 持锁并已停机，模块不会去抢锁，直接写显存刷新；
+  这属于 panic 场景下的常规做法，但有极小概率与残留控制台输出交错。
+- 屏幕底部预留 2 行，用于容纳 panic 主流程在通知链之后打印的
+  `---[ end Kernel panic ... ]---`。
+- `4.6` 上 `ignore_console_lock_warning` 尚不存在，未做 WARN 静默（其它版本已处理）。
+
+## 文件
+
+- `linux_panic.c` — 模块源码（panic 通知、日志抓取、vc 绘制、测试模式）
+- `Makefile` — 外部模块构建脚本
