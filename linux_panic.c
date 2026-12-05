@@ -56,6 +56,8 @@
 #include <linux/kconfig.h>
 #include <linux/version.h>
 
+#include "linux_panic.h"
+
 #if !IS_ENABLED(CONFIG_VT)
 #error "linux_panic needs CONFIG_VT (virtual terminal) support"
 #endif
@@ -626,6 +628,15 @@ MODULE_PARM_DESC(test,
 /* module init / exit                                                 */
 /* ------------------------------------------------------------------ */
 
+static bool bs_armed;
+
+/* Used by linux_panic_guard.ko; the symbol reference also pins this module. */
+bool linux_panic_is_armed(void)
+{
+	return READ_ONCE(bs_armed);
+}
+EXPORT_SYMBOL_GPL(linux_panic_is_armed);
+
 static int __init bs_init(void)
 {
 	int ret;
@@ -640,6 +651,7 @@ static int __init bs_init(void)
 	ret = atomic_notifier_chain_register(&panic_notifier_list, &bs_nb);
 	if (ret)
 		return ret;
+	WRITE_ONCE(bs_armed, true);
 
 	pr_info("linux_panic: armed (title=\"%s\", fg=%u bg=%u, log_lines=%u)\n",
 		title, fg_color, bg_color, log_lines);
@@ -648,6 +660,7 @@ static int __init bs_init(void)
 
 static void __exit bs_exit(void)
 {
+	WRITE_ONCE(bs_armed, false);
 	atomic_notifier_chain_unregister(&panic_notifier_list, &bs_nb);
 	pr_info("linux_panic: disarmed\n");
 }
@@ -658,4 +671,4 @@ module_exit(bs_exit);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Linux-panic-config");
 MODULE_DESCRIPTION("Full-screen BSOD-style blue screen on kernel panic");
-MODULE_VERSION("1.0.0");
+MODULE_VERSION("1.1.0");

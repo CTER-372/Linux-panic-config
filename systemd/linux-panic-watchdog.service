@@ -1,0 +1,14 @@
+[Unit]
+Description=Linux Panic blue-screen module watchdog
+After=systemd-modules-load.service
+ConditionPathExists=/opt/linux-panic/linux-panic
+
+[Service]
+Type=simple
+ExecStart=/opt/linux-panic/linux-panic watchdog
+Restart=always
+RestartSec=2s
+Environment=LINUX_PANIC_INTERVAL=5
+
+[Install]
+WantedBy=multi-user.target

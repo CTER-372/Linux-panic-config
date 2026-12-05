@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Build, load and safely preview the linux_panic kernel module.
+# SPDX-License-Identifier: GPL-2.0-only
+# Build, load, protect and safely preview the linux_panic kernel modules.
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT_DIR="$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)"
 MODULE_NAME="linux_panic"
+GUARD_NAME="linux_panic_guard"
 LOCAL_MODULE="${ROOT_DIR}/${MODULE_NAME}.ko"
+LOCAL_GUARD="${ROOT_DIR}/${GUARD_NAME}.ko"
 KERNEL_RELEASE="$(uname -r)"
 ARCH="$(uname -m)"
 PREBUILT_MODULE="${ROOT_DIR}/prebuilt/${MODULE_NAME}-${KERNEL_RELEASE}-${ARCH}.ko"
+PREBUILT_GUARD="${ROOT_DIR}/prebuilt/${GUARD_NAME}-${KERNEL_RELEASE}-${ARCH}.ko"
 SELECTED_MODULE=""
 
 usage() {
@@ -15,24 +20,32 @@ usage() {
 Usage: $0 <command> [module parameters]
 
 Commands:
-  build       Build linux_panic.ko for the running kernel
-  load        Build if needed, then load the module (root required)
+  build       Build both kernel modules for the running kernel
+  load        Build if needed, then load the main module (root required)
+  protect     Load the guard to prevent accidental module unload
+  unprotect   Remove the guard; the main module stays loaded
   test        Load if needed and show a safe blue-screen preview
-  status      Show kernel, module and prebuilt-binary status
-  unload      Unload the module (root required)
+  status      Show kernel, module, guard and prebuilt-binary status
+  watchdog    Keep main and guard modules loaded; for systemd (root)
+  unload      Unload the main module; requires unprotect first
   help        Show this help
 
 Examples:
   $0 build
   sudo $0 test
+  sudo $0 protect
   sudo $0 load title="SYSTEM CRASH" log_lines=40
+  sudo $0 unprotect
   sudo $0 unload
 
 Environment:
   KDIR=/path/to/kernel/build  Use a specific kernel build tree for build
+  LINUX_PANIC_INTERVAL=5     Watchdog check interval in seconds
 
 The preview uses dummy data and does not panic the machine. Run it on the
 machine's local text console (or a VM console), not over an SSH session.
+The guard prevents accidental unload; it is not a security boundary against
+root. Stop the systemd watchdog before deliberate unprotect/unload operations.
 EOF
 }
 
@@ -59,8 +72,8 @@ require_tools() {
 	done
 }
 
-is_loaded() {
-	[[ -d "/sys/module/${MODULE_NAME}" ]]
+is_module_loaded() {
+	[[ -d "/sys/module/$1" ]]
 }
 
 module_vermagic() {
@@ -74,7 +87,7 @@ module_matches_kernel() {
 	[[ "$(module_vermagic "$module")" == "$KERNEL_RELEASE" ]]
 }
 
-build_module() {
+build_modules() {
 	require_tools make gcc modinfo
 	if [[ ! -e "${KDIR:-/lib/modules/${KERNEL_RELEASE}/build}" ]]; then
 		fail "kernel headers not found. Debian/Ubuntu: sudo apt install linux-headers-\$(uname -r) build-essential kmod"
@@ -88,43 +101,75 @@ build_module() {
 	fi
 	if [[ -z "${KDIR:-}" ]]; then
 		module_matches_kernel "$LOCAL_MODULE" ||
-			fail "built module does not match the running kernel; vermagic: $(module_vermagic "$LOCAL_MODULE")"
+			fail "main module does not match ${KERNEL_RELEASE}"
+		module_matches_kernel "$LOCAL_GUARD" ||
+			fail "guard module does not match ${KERNEL_RELEASE}"
 	fi
 	info "built ${LOCAL_MODULE}"
+	info "built ${LOCAL_GUARD}"
 }
 
 select_module() {
+	local local_module="$1"
+	local prebuilt_module="$2"
+
 	require_tools modinfo insmod
-	if module_matches_kernel "$LOCAL_MODULE"; then
-		SELECTED_MODULE="$LOCAL_MODULE"
+	if module_matches_kernel "$local_module"; then
+		SELECTED_MODULE="$local_module"
 		return
 	fi
-	if module_matches_kernel "$PREBUILT_MODULE"; then
-		SELECTED_MODULE="$PREBUILT_MODULE"
+	if module_matches_kernel "$prebuilt_module"; then
+		SELECTED_MODULE="$prebuilt_module"
 		info "using matching prebuilt module: ${SELECTED_MODULE}"
 		return
 	fi
-	build_module
-	module_matches_kernel "$LOCAL_MODULE" ||
+	build_modules
+	module_matches_kernel "$local_module" ||
 		fail "built module does not match ${KERNEL_RELEASE}; set KDIR correctly or run '$0 build'"
-	SELECTED_MODULE="$LOCAL_MODULE"
+	SELECTED_MODULE="$local_module"
 }
 
 load_module() {
-	if is_loaded; then
-		info "module is already loaded"
+	if is_module_loaded "$MODULE_NAME"; then
+		info "main module is already loaded"
 		return
 	fi
 	require_root load
-	select_module
+	select_module "$LOCAL_MODULE" "$PREBUILT_MODULE"
 	info "loading ${SELECTED_MODULE}"
 	insmod "$SELECTED_MODULE" "$@"
-	info "module loaded; safe preview: sudo $0 test"
+	info "main module loaded; enable unload protection: sudo $0 protect"
+}
+
+protect_module() {
+	if is_module_loaded "$GUARD_NAME"; then
+		info "unload protection is already enabled"
+		return
+	fi
+	require_root protect
+	if ! is_module_loaded "$MODULE_NAME"; then
+		load_module
+	fi
+	select_module "$LOCAL_GUARD" "$PREBUILT_GUARD"
+	info "loading guard ${SELECTED_MODULE}"
+	insmod "$SELECTED_MODULE"
+	info "unload protection enabled; remove it with: sudo $0 unprotect"
+}
+
+unprotect_module() {
+	require_root unprotect
+	require_tools rmmod
+	if ! is_module_loaded "$GUARD_NAME"; then
+		info "unload protection is not enabled"
+		return
+	fi
+	rmmod "$GUARD_NAME"
+	info "guard unloaded; main module remains armed"
 }
 
 test_module() {
 	require_root test
-	if ! is_loaded; then
+	if ! is_module_loaded "$MODULE_NAME"; then
 		load_module
 	fi
 	info "rendering a safe preview on the active text console"
@@ -134,10 +179,13 @@ test_module() {
 
 show_status() {
 	local loaded="no"
+	local guard_loaded="no"
 	local local_state="missing"
 	local prebuilt_state="missing"
+	local prebuilt_guard_state="missing"
 
-	is_loaded && loaded="yes"
+	is_module_loaded "$MODULE_NAME" && loaded="yes"
+	is_module_loaded "$GUARD_NAME" && guard_loaded="yes"
 	if [[ -f "$LOCAL_MODULE" ]]; then
 		if command -v modinfo >/dev/null 2>&1; then
 			local_state="$(module_vermagic "$LOCAL_MODULE")"
@@ -146,34 +194,70 @@ show_status() {
 		fi
 	fi
 	[[ -f "$PREBUILT_MODULE" ]] && prebuilt_state="$PREBUILT_MODULE"
+	[[ -f "$PREBUILT_GUARD" ]] && prebuilt_guard_state="$PREBUILT_GUARD"
 
 	printf 'Kernel:          %s\n' "$KERNEL_RELEASE"
 	printf 'Architecture:    %s\n' "$ARCH"
 	printf 'Module loaded:   %s\n' "$loaded"
+	printf 'Guard loaded:    %s\n' "$guard_loaded"
 	printf 'Local build:     %s\n' "$local_state"
-	printf 'Matching binary: %s\n' "$prebuilt_state"
+	printf 'Matching module: %s\n' "$prebuilt_state"
+	printf 'Matching guard:  %s\n' "$prebuilt_guard_state"
 }
 
 unload_module() {
 	require_root unload
 	require_tools rmmod
-	if ! is_loaded; then
-		info "module is not loaded"
+	if is_module_loaded "$GUARD_NAME"; then
+		fail "guard is active; stop the watchdog, then run: sudo $0 unprotect"
+	fi
+	if ! is_module_loaded "$MODULE_NAME"; then
+		info "main module is not loaded"
 		return
 	fi
 	rmmod "$MODULE_NAME"
-	info "module unloaded"
+	info "main module unloaded"
+}
+
+watchdog() {
+	local interval="${LINUX_PANIC_INTERVAL:-5}"
+
+	require_root watchdog
+	[[ "$interval" =~ ^[1-9][0-9]*$ ]] ||
+		fail "LINUX_PANIC_INTERVAL must be a positive integer"
+	info "watchdog started; checking every ${interval}s"
+	while :; do
+		if ! is_module_loaded "$MODULE_NAME"; then
+			info "main module is missing; reloading"
+			load_module
+		fi
+		if ! is_module_loaded "$GUARD_NAME"; then
+			info "guard is missing; restoring protection"
+			protect_module
+		fi
+		sleep "$interval"
+	done
 }
 
 case "${1:-help}" in
 	build)
 		shift
 		[[ $# -eq 0 ]] || fail "build takes no arguments"
-		build_module
+		build_modules
 		;;
 	load)
 		shift
 		load_module "$@"
+		;;
+	protect)
+		shift
+		[[ $# -eq 0 ]] || fail "protect takes no arguments"
+		protect_module
+		;;
+	unprotect)
+		shift
+		[[ $# -eq 0 ]] || fail "unprotect takes no arguments"
+		unprotect_module
 		;;
 	test)
 		shift
@@ -184,6 +268,11 @@ case "${1:-help}" in
 		shift
 		[[ $# -eq 0 ]] || fail "status takes no arguments"
 		show_status
+		;;
+	watchdog)
+		shift
+		[[ $# -eq 0 ]] || fail "watchdog takes no arguments"
+		watchdog
 		;;
 	unload)
 		shift

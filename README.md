@@ -9,11 +9,14 @@
 
 仓库现在包含实际交付物：
 
-- `linux_panic.c`：内核模块完整源码。
+- `linux_panic.c`、`linux_panic.h`：主模块完整源码和接口头文件。
+- `linux_panic_guard.c`：防误卸载保护模块源码。
 - `Makefile`：构建和打包入口。
-- `linux-panic`：可执行命令，负责构建、加载、预览、查看状态和卸载。
-- `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko`：已经编译好的实际内核模块。
-- `dist/linux-panic-1.0.0-x86_64.tar.gz`：包含源码、二进制、工具和文档的完整发布包。
+- `linux-panic`：可执行命令，负责构建、加载、保护、看门狗、预览和卸载。
+- `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko`：已编译的主模块。
+- `prebuilt/linux_panic_guard-6.8.0-151-generic-x86_64.ko`：已编译的保护模块。
+- `systemd/linux-panic-watchdog.service`：开机加载与异常重载服务。
+- `dist/linux-panic-1.1.0-x86_64.tar.gz`：包含源码、二进制、工具和文档的完整发布包。
 - `dist/SHA256SUMS`：发布包的 SHA-256 校验文件。
 - `LICENSE`：完整的 GNU GPL-2.0 许可证文本。
 
@@ -47,8 +50,11 @@ sudo ./linux-panic unload           # 卸载模块
 | 文件 | 目标内核 `uname -r` | 架构 | GCC |
 | --- | --- | --- | --- |
 | `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko` | `6.8.0-151-generic` | x86_64 | 13.3.0 |
+| `prebuilt/linux_panic_guard-6.8.0-151-generic-x86_64.ko` | `6.8.0-151-generic` | x86_64 | 13.3.0 |
 
-SHA-256：`a7fc1a12ea8016926372ebc14cd99bb690ad9792656a52c323ddb7af074f18f3`
+主模块 SHA-256：`b6a9575a6df6e18158cb8ee1cb0c3fa493b0dfb89b10e7b2d3d029db38a15ddf`
+
+保护模块 SHA-256：`1749109c3534199093d8fc13b7025b05952994fbd647186edae13a8fec869448`
 
 内核模块**必须匹配目标机器的内核版本、架构和 vermagic**，不存在一个能直接装进所有 Linux 内核的通用 `.ko`。可用以下命令检查：
 
@@ -67,13 +73,52 @@ sudo apt install -y build-essential kmod linux-headers-$(uname -r)
 
 预编译模块未签名；启用 Secure Boot 且禁止未签名模块的机器需要先签名，或在测试虚拟机中关闭 Secure Boot。
 
+## 防误卸载与看门狗
+
+`.ko` 是内核代码，不是带 PID 的用户态进程，普通用户不能直接 `kill` 它。项目提供两层保护：
+
+1. `linux_panic_guard.ko` 通过真实的内核符号依赖锁定主模块。保护模块加载后，直接 `rmmod linux_panic` 会被内核拒绝。
+2. systemd 看门狗每隔 5 秒检查主模块和保护模块，发现缺失就重新加载；看门狗自身退出时由 systemd 自动重启。
+
+手动启用或解除防误卸载：
+
+```sh
+sudo ./linux-panic protect
+./linux-panic status
+
+# 有看门狗时先执行 systemctl stop linux-panic-watchdog.service
+sudo ./linux-panic unprotect
+sudo ./linux-panic unload
+```
+
+从发布包根目录安装看门狗：
+
+```sh
+sudo install -d /opt/linux-panic
+sudo cp -a . /opt/linux-panic/
+sudo install -m 0644 systemd/linux-panic-watchdog.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now linux-panic-watchdog.service
+systemctl status linux-panic-watchdog.service
+```
+
+需要主动卸载时：
+
+```sh
+sudo systemctl stop linux-panic-watchdog.service
+sudo /opt/linux-panic/linux-panic unprotect
+sudo /opt/linux-panic/linux-panic unload
+```
+
+这些机制防止**漏加载、重启后失效和误卸载**，不构成对 root 的安全边界。root 仍能停止看门狗并依次卸载保护模块和主模块；项目不会隐藏模块、挂钩系统调用或阻止调试。
+
 ## 完整发布包
 
-如果只需要下载一个文件，使用仓库 `dist/` 目录中的 `linux-panic-1.0.0-x86_64.tar.gz`。压缩包内包含：
+如果只需要下载一个文件，使用仓库 `dist/` 目录中的 `linux-panic-1.1.0-x86_64.tar.gz`。压缩包内包含：
 
-- 模块源码、Makefile 和 `.gitignore`
-- 已编译的 `.ko` 模块
-- 可执行的 `linux-panic` 工具
+- 主模块、保护模块源码和接口头文件，以及 Makefile 和 `.gitignore`
+- 已编译的主模块 `.ko` 和保护模块 `.ko`
+- 可执行的 `linux-panic` 工具和 systemd 看门狗服务
 - 本 README 和完整 GPL-2.0 许可证
 - 可重新生成发布包的 `tools/package.sh`
 
@@ -82,8 +127,8 @@ sudo apt install -y build-essential kmod linux-headers-$(uname -r)
 ```sh
 cd dist
 sha256sum -c SHA256SUMS
-tar -xzf linux-panic-1.0.0-x86_64.tar.gz
-cd linux-panic-1.0.0-x86_64
+tar -xzf linux-panic-1.1.0-x86_64.tar.gz
+cd linux-panic-1.1.0-x86_64
 
 ./linux-panic status
 sudo ./linux-panic test
@@ -95,7 +140,7 @@ sudo ./linux-panic test
 make package
 
 # 也可显式指定版本号、架构或输出目录
-VERSION=1.0.0 ARCH=x86_64 OUTPUT_DIR=/tmp/release make package
+VERSION=1.1.0 ARCH=x86_64 OUTPUT_DIR=/tmp/release make package
 ```
 
 发布包只包含用户直接使用的最终 `.ko`，不包含 `.o`、`.mod.o`、`.cmd` 等编译中间文件；这些文件会在本机执行 `make` 时自动生成。
@@ -230,13 +275,17 @@ sudo sysctl -w kernel.panic_on_oops=1
 
 ## 文件
 
-- `linux_panic.c` — 模块源码（panic 通知、日志抓取、vc 绘制、测试模式）
-- `linux_panic.ko` — 本机构建产物（被 `.gitignore` 排除）
-- `linux-panic` — 可执行的一键构建、加载、预览和卸载工具
-- `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko` — 已编译并随仓库提供的模块
+- `linux_panic.c` — 主模块源码（panic 通知、日志抓取、vc 绘制、测试模式）
+- `linux_panic.h` — 主模块与保护模块共享的接口声明
+- `linux_panic_guard.c` — 防误卸载保护模块源码
+- `linux_panic.ko`、`linux_panic_guard.ko` — 本机构建产物（被 `.gitignore` 排除）
+- `linux-panic` — 可执行的一键构建、加载、保护、看门狗、预览和卸载工具
+- `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko` — 已编译的主模块
+- `prebuilt/linux_panic_guard-6.8.0-151-generic-x86_64.ko` — 已编译的保护模块
+- `systemd/linux-panic-watchdog.service` — 开机加载与异常重载服务
 - `Makefile` — 外部模块构建和发布包入口
 - `tools/package.sh` — 可重复生成完整发布包的工具
-- `dist/linux-panic-1.0.0-x86_64.tar.gz` — 完整发布包
+- `dist/linux-panic-1.1.0-x86_64.tar.gz` — 完整发布包
 - `dist/SHA256SUMS` — 发布包校验文件
 - `README.md` — 项目介绍、安装、配置、测试和限制说明
 - `LICENSE` — GNU GPL-2.0 完整许可证文本

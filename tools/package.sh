@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.1.0}"
 ARCH="${ARCH:-$(uname -m)}"
 OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/dist}"
 PACKAGE="linux-panic-${VERSION}-${ARCH}"
@@ -32,8 +32,9 @@ fi
 
 install -d -m 0755 "${STAGING_DIR}/${PACKAGE}/prebuilt"
 install -d -m 0755 "${STAGING_DIR}/${PACKAGE}/tools"
+install -d -m 0755 "${STAGING_DIR}/${PACKAGE}/systemd"
 
-for file in .gitignore LICENSE Makefile README.md linux-panic linux_panic.c; do
+for file in .gitignore LICENSE Makefile README.md linux-panic linux_panic.c linux_panic.h linux_panic_guard.c systemd/linux-panic-watchdog.service; do
 	if [[ ! -f "${ROOT_DIR}/${file}" ]]; then
 		printf 'package: required file is missing: %s\n' "$file" >&2
 		exit 1
@@ -45,6 +46,9 @@ install -m 0644 "${ROOT_DIR}/LICENSE" "${STAGING_DIR}/${PACKAGE}/LICENSE"
 install -m 0644 "${ROOT_DIR}/Makefile" "${STAGING_DIR}/${PACKAGE}/Makefile"
 install -m 0644 "${ROOT_DIR}/README.md" "${STAGING_DIR}/${PACKAGE}/README.md"
 install -m 0644 "${ROOT_DIR}/linux_panic.c" "${STAGING_DIR}/${PACKAGE}/linux_panic.c"
+install -m 0644 "${ROOT_DIR}/linux_panic.h" "${STAGING_DIR}/${PACKAGE}/linux_panic.h"
+install -m 0644 "${ROOT_DIR}/linux_panic_guard.c" "${STAGING_DIR}/${PACKAGE}/linux_panic_guard.c"
+install -m 0644 "${ROOT_DIR}/systemd/linux-panic-watchdog.service" "${STAGING_DIR}/${PACKAGE}/systemd/linux-panic-watchdog.service"
 install -m 0755 "${ROOT_DIR}/linux-panic" "${STAGING_DIR}/${PACKAGE}/linux-panic"
 install -m 0755 "${ROOT_DIR}/tools/package.sh" "${STAGING_DIR}/${PACKAGE}/tools/package.sh"
 
@@ -61,7 +65,7 @@ chmod 0644 "$ARCHIVE"
 
 (
 	cd "$OUTPUT_DIR"
-	sha256sum ./*.tar.gz > SHA256SUMS
+	sha256sum "./${PACKAGE}.tar.gz" > SHA256SUMS
 )
 
 printf 'Created %s\n' "$ARCHIVE"

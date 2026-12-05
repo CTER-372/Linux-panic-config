@@ -5,7 +5,7 @@
 # Build for another kernel tree (run "make modules_prepare" there first):
 #   make KDIR=/path/to/linux-5.10
 
-obj-m := linux_panic.o
+obj-m := linux_panic.o linux_panic_guard.o
 KDIR ?= /lib/modules/$(shell uname -r)/build
 PWD  := $(CURDIR)
 
