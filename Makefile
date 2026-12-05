@@ -29,4 +29,7 @@ unload:
 test:
 	echo 1 > /sys/module/linux_panic/parameters/test
 
-.PHONY: all clean install load unload test
+package:
+	./tools/package.sh
+
+.PHONY: all clean install load unload test package

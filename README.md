@@ -9,8 +9,13 @@
 
 仓库现在包含实际交付物：
 
+- `linux_panic.c`：内核模块完整源码。
+- `Makefile`：构建和打包入口。
 - `linux-panic`：可执行命令，负责构建、加载、预览、查看状态和卸载。
 - `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko`：已经编译好的实际内核模块。
+- `dist/linux-panic-1.0.0-x86_64.tar.gz`：包含源码、二进制、工具和文档的完整发布包。
+- `dist/SHA256SUMS`：发布包的 SHA-256 校验文件。
+- `LICENSE`：完整的 GNU GPL-2.0 许可证文本。
 
 ```sh
 chmod +x linux-panic
@@ -61,6 +66,39 @@ sudo apt install -y build-essential kmod linux-headers-$(uname -r)
 ```
 
 预编译模块未签名；启用 Secure Boot 且禁止未签名模块的机器需要先签名，或在测试虚拟机中关闭 Secure Boot。
+
+## 完整发布包
+
+如果只需要下载一个文件，使用仓库 `dist/` 目录中的 `linux-panic-1.0.0-x86_64.tar.gz`。压缩包内包含：
+
+- 模块源码、Makefile 和 `.gitignore`
+- 已编译的 `.ko` 模块
+- 可执行的 `linux-panic` 工具
+- 本 README 和完整 GPL-2.0 许可证
+- 可重新生成发布包的 `tools/package.sh`
+
+下载后校验并解压：
+
+```sh
+cd dist
+sha256sum -c SHA256SUMS
+tar -xzf linux-panic-1.0.0-x86_64.tar.gz
+cd linux-panic-1.0.0-x86_64
+
+./linux-panic status
+sudo ./linux-panic test
+```
+
+重新生成发布包：
+
+```sh
+make package
+
+# 也可显式指定版本号、架构或输出目录
+VERSION=1.0.0 ARCH=x86_64 OUTPUT_DIR=/tmp/release make package
+```
+
+发布包只包含用户直接使用的最终 `.ko`，不包含 `.o`、`.mod.o`、`.cmd` 等编译中间文件；这些文件会在本机执行 `make` 时自动生成。
 
 ## 效果
 
@@ -196,4 +234,15 @@ sudo sysctl -w kernel.panic_on_oops=1
 - `linux_panic.ko` — 本机构建产物（被 `.gitignore` 排除）
 - `linux-panic` — 可执行的一键构建、加载、预览和卸载工具
 - `prebuilt/linux_panic-6.8.0-151-generic-x86_64.ko` — 已编译并随仓库提供的模块
-- `Makefile` — 外部模块构建脚本
+- `Makefile` — 外部模块构建和发布包入口
+- `tools/package.sh` — 可重复生成完整发布包的工具
+- `dist/linux-panic-1.0.0-x86_64.tar.gz` — 完整发布包
+- `dist/SHA256SUMS` — 发布包校验文件
+- `README.md` — 项目介绍、安装、配置、测试和限制说明
+- `LICENSE` — GNU GPL-2.0 完整许可证文本
+
+## 许可证
+
+本项目采用 **GNU General Public License v2.0 only（GPL-2.0-only）**，完整条款见 `LICENSE`。
+
+你可以运行、研究、修改和再发布本项目；发布修改版或二进制时，需要遵守 GPL-2.0 的对应源码提供和相同许可要求。本项目不提供任何担保，具体以许可证原文为准。
