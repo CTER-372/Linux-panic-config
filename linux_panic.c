@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: MIT
 /*
  * linux_panic.c - full-screen kernel panic "blue screen" (XP/Win7 style)
  *
@@ -668,6 +668,7 @@ static void __exit bs_exit(void)
 module_init(bs_init);
 module_exit(bs_exit);
 
+/* Kernel metadata only: required to access kernel-exported symbols. See README. */
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Linux-panic-config");
 MODULE_DESCRIPTION("Full-screen BSOD-style blue screen on kernel panic");

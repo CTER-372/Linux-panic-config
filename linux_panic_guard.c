@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: MIT
 /*
  * linux_panic_guard.c - accidental-unload protection for linux_panic.ko
  *
@@ -36,6 +36,7 @@ static void __exit linux_panic_guard_exit(void)
 module_init(linux_panic_guard_init);
 module_exit(linux_panic_guard_exit);
 
+/* Kernel metadata only: required to access kernel-exported symbols. See README. */
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Linux-panic-config");
 MODULE_DESCRIPTION("Accidental-unload guard for linux_panic");

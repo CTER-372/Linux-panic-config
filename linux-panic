@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: MIT
 # Build, load, protect and safely preview the linux_panic kernel modules.
 set -euo pipefail
 

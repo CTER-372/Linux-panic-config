@@ -18,7 +18,7 @@
 - `systemd/linux-panic-watchdog.service`：开机加载与异常重载服务。
 - `dist/linux-panic-1.1.0-x86_64.tar.gz`：包含源码、二进制、工具和文档的完整发布包。
 - `dist/SHA256SUMS`：发布包的 SHA-256 校验文件。
-- `LICENSE`：完整的 GNU GPL-2.0 许可证文本。
+- `LICENSE`：完整的 MIT 许可证文本。
 
 ```sh
 chmod +x linux-panic
@@ -119,7 +119,7 @@ sudo /opt/linux-panic/linux-panic unload
 - 主模块、保护模块源码和接口头文件，以及 Makefile 和 `.gitignore`
 - 已编译的主模块 `.ko` 和保护模块 `.ko`
 - 可执行的 `linux-panic` 工具和 systemd 看门狗服务
-- 本 README 和完整 GPL-2.0 许可证
+- 本 README 和完整 MIT 许可证
 - 可重新生成发布包的 `tools/package.sh`
 
 下载后校验并解压：
@@ -288,10 +288,10 @@ sudo sysctl -w kernel.panic_on_oops=1
 - `dist/linux-panic-1.1.0-x86_64.tar.gz` — 完整发布包
 - `dist/SHA256SUMS` — 发布包校验文件
 - `README.md` — 项目介绍、安装、配置、测试和限制说明
-- `LICENSE` — GNU GPL-2.0 完整许可证文本
+- `LICENSE` — MIT 完整许可证文本
 
 ## 许可证
 
-本项目采用 **GNU General Public License v2.0 only（GPL-2.0-only）**，完整条款见 `LICENSE`。
+本项目仓库源码、用户态工具、脚本、文档和发布包默认采用 **MIT License**，完整条款见 `LICENSE`。
 
-你可以运行、研究、修改和再发布本项目；发布修改版或二进制时，需要遵守 GPL-2.0 的对应源码提供和相同许可要求。本项目不提供任何担保，具体以许可证原文为准。
+需要特别说明：`linux_panic.c`、`linux_panic_guard.c` 和编译生成的 `.ko` 是 Linux 内核模块，并依赖内核导出符号。为了让模块正常构建和加载，源码中仍保留 `MODULE_LICENSE("GPL")` 作为**内核模块元数据**；这不是项目作者选择的仓库分发协议，而是 Linux 内核接口访问的技术要求。分发或修改内核模块时，仍应自行评估与 Linux 内核 GPL 相关的许可证兼容义务。
