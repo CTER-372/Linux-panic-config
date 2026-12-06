@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -e
+
+if [ "$1" = purge ]; then
+	rm -rf /var/lib/linux-panic
+	rm -f /var/log/linux-panic-install.log
+fi
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+exit 0

@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -e
+
+LOG=/var/log/linux-panic-install.log
+: > "$LOG" 2>/dev/null || LOG=/dev/null
+
+if [ "$1" = configure ]; then
+	if command -v linux-panic >/dev/null 2>&1; then
+		if ! linux-panic build >>"$LOG" 2>&1; then
+			echo "linux-panic: warning: could not build the crash initramfs; see $LOG" >&2
+		fi
+	fi
+
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload >/dev/null 2>&1 || true
+		systemctl enable linux-panic-crashkexec.service >/dev/null 2>&1 || true
+	fi
+
+	if grep -q 'crashkernel=' /proc/cmdline 2>/dev/null; then
+		if [ -d /run/systemd/system ]; then
+			systemctl start linux-panic-crashkexec.service >/dev/null 2>&1 || true
+		fi
+		echo "linux-panic: crash kernel preloaded; a panic will show the blue screen."
+	else
+		echo "linux-panic: crashkernel= is not configured yet."
+		echo "linux-panic: run 'sudo linux-panic setup', reboot, then 'sudo linux-panic enable'."
+	fi
+fi
+
+exit 0

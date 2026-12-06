@@ -1,0 +1,16 @@
+[Unit]
+Description=Preload the linux-panic crash kernel for blue-screen panics
+Documentation=file:/usr/share/doc/linux-panic/README.md
+ConditionPathExists=/var/lib/linux-panic/crash-initramfs.img
+ConditionKernelCommandLine=crashkernel
+After=local-fs.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/linux-panic load
+ExecStop=/usr/bin/linux-panic unload
+
+[Install]
+WantedBy=multi-user.target

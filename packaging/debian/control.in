@@ -1,0 +1,22 @@
+Package: linux-panic
+Version: @VERSION@
+Section: admin
+Priority: optional
+Architecture: @ARCH@
+Depends: kexec-tools, kmod, cpio, zstd
+Recommends: crash, makedumpfile
+Installed-Size: @INSTALLED_SIZE@
+Maintainer: CTER-372 <noreply@github.com>
+Description: Blue Screen of Death style panic screen for Linux
+ linux-panic turns a Linux kernel panic into a full-screen blue screen,
+ similar to the Windows XP/7 panic screens.  After the panic the kernel
+ jumps into a small kexec crash kernel, which paints the screen on the
+ firmware framebuffer or VGA text console, shows the last pstore log lines
+ and system information, and then halts the machine.
+ .
+ The panic path needs no kernel module and no user-space process, so it
+ works on graphical desktops and under Secure Boot.
+ .
+ Requirements: a kernel with CONFIG_KEXEC and CONFIG_CRASH_DUMP, a
+ crashkernel=512M reservation, and kexec-tools.  On Debian/Ubuntu the
+ 'linux-panic setup' command adds the reservation and updates GRUB.

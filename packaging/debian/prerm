@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -e
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl stop linux-panic-crashkexec.service >/dev/null 2>&1 || true
+		systemctl disable linux-panic-crashkexec.service >/dev/null 2>&1 || true
+	fi
+	if command -v linux-panic >/dev/null 2>&1; then
+		linux-panic unload >/dev/null 2>&1 || true
+	fi
+fi
+
+exit 0

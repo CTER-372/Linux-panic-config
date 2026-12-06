@@ -1,0 +1,365 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# linux-panic - blue screen for Linux panics, rendered by a kexec crash kernel.
+#
+# The running kernel panics, kexec jumps into a minimal crash kernel, and that
+# kernel paints a full-screen blue panic screen on the firmware framebuffer or
+# VGA text console.  No kernel module and no user-space process is involved on
+# the panic path, so it works under Secure Boot and on graphical desktops.
+set -uo pipefail
+
+VERSION="2.0.0"
+KREL="$(uname -r)"
+KERNEL="/boot/vmlinuz-${KREL}"
+LIBDIR="/var/lib/linux-panic"
+INITRD="${LIBDIR}/crash-initramfs.img"
+UNIT="linux-panic-crashkexec.service"
+APPEND="console=tty0 quiet loglevel=3 nosmp"
+CRASHKERNEL="512M"
+GRUB_FILE="/etc/default/grub"
+GRUB_BACKUP="/etc/default/grub.linux-panic.bak"
+GRUB_MARKER="/etc/default/grub.linux-panic.added"
+
+SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+BUILDER="/usr/lib/linux-panic/build-initramfs.sh"
+[[ -f "$BUILDER" ]] || BUILDER="${SELF_DIR}/crash/build-initramfs.sh"
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+need_root() { [[ $EUID -eq 0 ]] || die "需要 root：sudo $0 $*"; }
+
+usage() {
+	cat <<EOF
+linux-panic ${VERSION} - 用 kexec 崩溃内核显示蓝屏
+
+用法: $0 <命令>
+
+命令:
+  status      显示就绪情况（默认）
+  setup       为 Debian/Ubuntu 写入 crashkernel=，需要重启
+  unsetup     移除本工具写入的 crashkernel=，需要重启
+  build       构建崩溃内核的 initramfs
+  load        把崩溃内核预加载到 kexec 的 panic 槽位
+  enable      构建、预加载并启用开机自动预加载
+  disable     停止开机预加载并卸载崩溃内核
+  unload      仅卸载已预加载的崩溃内核
+  version     显示版本
+  help        显示本帮助
+
+首次使用（Debian/Ubuntu）:
+  sudo $0 setup
+  sudo reboot
+  sudo $0 enable
+  $0 status
+
+要求:
+  - 内核启用 CONFIG_KEXEC 和 CONFIG_CRASH_DUMP
+  - 内核命令行预留内存（crashkernel=512M）
+  - 安装 kexec-tools、cpio、gcc、libc6-dev、zstd
+
+说明:
+  崩溃内核只负责显示和停机，完整的 panic 日志保存在 /proc/vmcore，
+  重启后可用 crash(8) 或 makedumpfile(8) 提取。
+EOF
+}
+
+cfg_path() {
+	if [[ -r "/boot/config-${KREL}" ]]; then
+		printf '/boot/config-%s' "$KREL"
+	elif [[ -r /proc/config.gz ]]; then
+		printf '/proc/config.gz'
+	fi
+}
+
+cfg_has() {
+	local cfg
+	cfg="$(cfg_path)"
+	[[ -n "$cfg" ]] || return 1
+	if [[ "$cfg" == *.gz ]]; then
+		zcat "$cfg" 2>/dev/null | grep "^$1=y" >/dev/null
+	else
+		grep -q "^$1=y" "$cfg" 2>/dev/null
+	fi
+}
+
+cfg_get() {
+	local cfg val
+	cfg="$(cfg_path)"
+	if [[ -z "$cfg" ]]; then
+		printf 'unknown'
+		return
+	fi
+	if [[ "$cfg" == *.gz ]]; then
+		val="$(zcat "$cfg" 2>/dev/null | sed -n "s/^$1=//p" | head -1)"
+	else
+		val="$(sed -n "s/^$1=//p" "$cfg" | head -1)"
+	fi
+	printf '%s' "${val:-not set}"
+}
+
+has_kexec() { command -v kexec >/dev/null 2>&1; }
+has_crashkernel() { grep -q 'crashkernel=' /proc/cmdline 2>/dev/null; }
+
+crash_loaded() {
+	[[ -r /sys/kernel/kexec_crash_loaded ]] &&
+		[[ "$(cat /sys/kernel/kexec_crash_loaded 2>/dev/null)" == "1" ]]
+}
+
+crash_size() {
+	if [[ -r /sys/kernel/kexec_crash_size ]]; then
+		cat /sys/kernel/kexec_crash_size 2>/dev/null
+	else
+		printf 'unknown'
+	fi
+}
+
+display_driver() {
+	local link drv=""
+	for link in /sys/class/drm/card*/device/driver; do
+		[[ -e "$link" ]] || continue
+		drv="$(basename "$(readlink -f "$link")")"
+		break
+	done
+	printf '%s' "${drv:-unknown}"
+}
+
+cmd_status() {
+	local ok=0
+	local initrd_state="not built"
+
+	say "linux-panic:       ${VERSION}"
+	say "Kernel:            ${KREL}"
+	say "Kernel image:      ${KERNEL}$([[ -f $KERNEL ]] || printf '  (missing)')"
+	say "Display driver:    $(display_driver)"
+	say "simpledrm:         $(cfg_get CONFIG_DRM_SIMPLEDRM)"
+	say "VGA console:       $(cfg_get CONFIG_VGA_CONSOLE)"
+	say "Framebuffer:       $(if [[ -e /dev/fb0 ]]; then printf present; else printf absent; fi)"
+
+	if cfg_has CONFIG_KEXEC; then
+		say "CONFIG_KEXEC:      yes"
+	else
+		say "CONFIG_KEXEC:      no"
+		ok=1
+	fi
+	if cfg_has CONFIG_CRASH_DUMP; then
+		say "CONFIG_CRASH_DUMP: yes"
+	else
+		say "CONFIG_CRASH_DUMP: no"
+		ok=1
+	fi
+
+	if has_crashkernel; then
+		say "crashkernel=:      $(tr ' ' '\n' < /proc/cmdline | grep '^crashkernel=' | head -1)"
+	else
+		say "crashkernel=:      missing"
+		ok=1
+	fi
+
+	if has_kexec; then
+		say "kexec:             $(command -v kexec)"
+	else
+		say "kexec:             not installed"
+		ok=1
+	fi
+
+	if [[ -s "$INITRD" ]]; then
+		initrd_state="${INITRD} ($(stat -c %s "$INITRD") bytes)"
+	else
+		ok=1
+	fi
+	say "initramfs:         ${initrd_state}"
+
+	if systemctl is-enabled "$UNIT" >/dev/null 2>&1; then
+		say "service:           enabled"
+	else
+		say "service:           disabled"
+	fi
+
+	if crash_loaded; then
+		say "preloaded:         yes"
+	else
+		say "preloaded:         no"
+		ok=1
+	fi
+	say "crash memory:      $(crash_size) bytes"
+
+	say ""
+	if [[ $ok -eq 0 ]]; then
+		say "就绪：panic 时会自动进入崩溃内核并显示蓝屏。"
+	else
+		say "尚未就绪：缺少的项见上面的标记。"
+		if ! has_crashkernel; then
+			say "提示：先运行 sudo $0 setup，然后重启。"
+		elif [[ ! -s $INITRD ]]; then
+			say "提示：运行 sudo $0 build。"
+		elif ! crash_loaded; then
+			say "提示：运行 sudo $0 enable。"
+		fi
+	fi
+	return $ok
+}
+
+cmd_build() {
+	need_root build
+	[[ -f "$BUILDER" ]] || die "找不到构建脚本：${BUILDER}"
+	if [[ ! -x /usr/lib/linux-panic/init && ! -x "${SELF_DIR}/crash/init" ]]; then
+		command -v gcc >/dev/null 2>&1 ||
+			die "缺少预编译 init 和 gcc；请安装软件包，或 sudo apt install gcc libc6-dev"
+	fi
+	command -v cpio >/dev/null 2>&1 || die "缺少 cpio：sudo apt install cpio"
+	install -d -m 0755 "$LIBDIR"
+	say "构建崩溃 initramfs..."
+	bash "$BUILDER" "$INITRD" || die "initramfs 构建失败"
+	[[ -s "$INITRD" ]] || die "initramfs 为空：${INITRD}"
+	say "完成：${INITRD} ($(stat -c %s "$INITRD") bytes)"
+}
+
+cmd_load() {
+	need_root load
+	has_kexec || die "未安装 kexec-tools：sudo apt install kexec-tools"
+	[[ -f "$KERNEL" ]] || die "找不到内核镜像：${KERNEL}"
+	[[ -s "$INITRD" ]] || die "initramfs 未构建：先执行 sudo $0 build"
+	has_crashkernel || die "内核命令行缺少 crashkernel=：先执行 sudo $0 setup 并重启"
+
+	say "预加载崩溃内核..."
+	kexec -p "$KERNEL" --initrd="$INITRD" --append="$APPEND" ||
+		die "kexec 加载失败；用 dmesg 查看原因"
+	crash_loaded || die "kexec 返回成功，但内核未报告已加载崩溃内核"
+	say "崩溃内核已预加载。"
+}
+
+cmd_enable() {
+	need_root enable
+
+	has_kexec || die "未安装 kexec-tools：sudo apt install kexec-tools"
+	[[ -f "$KERNEL" ]] || die "找不到内核镜像：${KERNEL}"
+	cfg_has CONFIG_KEXEC || die "当前内核没有编译 CONFIG_KEXEC，无法使用崩溃内核"
+	cfg_has CONFIG_CRASH_DUMP || die "当前内核没有编译 CONFIG_CRASH_DUMP，无法使用崩溃内核"
+
+	if ! has_crashkernel; then
+		warn "内核命令行里没有预留崩溃内核内存。"
+		say ""
+		say "先执行："
+		say "  sudo $0 setup"
+		say "  sudo reboot"
+		say "重启后再执行："
+		say "  sudo $0 enable"
+		exit 1
+	fi
+
+	cmd_build
+	cmd_load
+
+	if [[ -d /run/systemd/system ]]; then
+		systemctl daemon-reload || true
+		systemctl enable --now "$UNIT" ||
+			warn "服务启用失败；可手动执行：sudo systemctl enable --now $UNIT"
+	fi
+
+	say ""
+	say "崩溃内核已启用。下次 panic（包括图形界面下）会进入蓝屏并停机。"
+	say "验证：$0 status"
+}
+
+cmd_disable() {
+	need_root disable
+	if [[ -d /run/systemd/system ]]; then
+		systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
+	fi
+	cmd_unload
+	say "已停止开机预加载并卸载崩溃内核。"
+}
+
+cmd_unload() {
+	need_root unload
+	if has_kexec; then
+		kexec -p -u >/dev/null 2>&1 || true
+	fi
+}
+
+cmd_setup() {
+	need_root setup
+	[[ -f "$GRUB_FILE" ]] ||
+		die "只支持使用 ${GRUB_FILE} 的系统（Debian/Ubuntu）"
+	command -v update-grub >/dev/null 2>&1 ||
+		die "找不到 update-grub"
+
+	if has_crashkernel; then
+		say "当前内核已经带 crashkernel=，无需 setup。"
+		return 0
+	fi
+	if grep -q 'crashkernel=' "$GRUB_FILE" 2>/dev/null; then
+		say "GRUB 配置里已有 crashkernel=，但当前内核还没生效。"
+		say "请重启后执行：sudo $0 enable"
+		return 0
+	fi
+
+	[[ -f "$GRUB_BACKUP" ]] || cp -a "$GRUB_FILE" "$GRUB_BACKUP" 2>/dev/null || true
+
+	local tmp
+	tmp="$(mktemp)" || die "mktemp 失败"
+	awk -v token="$CRASHKERNEL" '
+		/^[[:space:]]*GRUB_CMDLINE_LINUX=/ {
+			if ($0 !~ /crashkernel=/) {
+				sub(/"[[:space:]]*$/, " crashkernel=" token "\"")
+				if ($0 !~ /crashkernel=/)
+					$0 = $0 " crashkernel=" token
+			}
+			found = 1
+		}
+		{ print }
+		END {
+			if (!found)
+				print "GRUB_CMDLINE_LINUX=\"crashkernel=" token "\""
+		}
+	' "$GRUB_FILE" > "$tmp" || {
+		rm -f "$tmp"
+		die "生成新的 GRUB 配置失败"
+	}
+
+	say "即将修改 ${GRUB_FILE}："
+	diff -u "$GRUB_FILE" "$tmp" || true
+	cat "$tmp" > "$GRUB_FILE"
+	rm -f "$tmp"
+	printf 'crashkernel=%s\n' "$CRASHKERNEL" > "$GRUB_MARKER"
+
+	update-grub || die "update-grub 失败；原文件备份在 ${GRUB_BACKUP}"
+	say ""
+	say "已写入 crashkernel=${CRASHKERNEL}。"
+	say "请重启：sudo reboot"
+	say "重启后执行：sudo $0 enable"
+}
+
+cmd_unsetup() {
+	need_root unsetup
+	[[ -f "$GRUB_FILE" ]] || die "找不到 ${GRUB_FILE}"
+
+	if [[ ! -f "$GRUB_MARKER" ]]; then
+		say "没有找到本工具写入的 crashkernel 配置。"
+		say "如果确实需要移除，请手动编辑 ${GRUB_FILE} 后执行 update-grub。"
+		return 0
+	fi
+
+	local token
+	token="$(cat "$GRUB_MARKER")"
+	sed -i -e "s/ ${token}//g" -e "s/\"${token}\"/\"\"/g" "$GRUB_FILE"
+	rm -f "$GRUB_MARKER"
+	update-grub || die "update-grub 失败"
+	say "已移除 ${token}；重启后生效。"
+}
+
+case "${1:-status}" in
+status) cmd_status ;;
+setup) cmd_setup ;;
+unsetup) cmd_unsetup ;;
+build) cmd_build ;;
+load) cmd_load ;;
+enable) cmd_enable ;;
+disable) cmd_disable ;;
+unload) cmd_unload ;;
+version | --version) say "${VERSION}" ;;
+-h | --help | help) usage ;;
+*) usage; exit 1 ;;
+esac
