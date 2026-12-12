@@ -32,6 +32,8 @@ FILES=(
 	packaging/debian/prerm
 	packaging/debian/postrm
 	tools/package.sh
+	tools/sign.sh
+	tools/sign-files.sh
 )
 
 for file in "${FILES[@]}"; do
@@ -49,11 +51,27 @@ for file in "${FILES[@]}"; do
 done
 
 for file in linux-panic linux-panic-crash crash/build-initramfs.sh \
-            packaging/build-deb.sh tools/package.sh \
+            packaging/build-deb.sh tools/package.sh tools/sign.sh \
+            tools/sign-files.sh \
             packaging/debian/postinst packaging/debian/prerm \
             packaging/debian/postrm; do
 	chmod 0755 "${DEST}/${file}"
 done
+
+SIGN_FILES=(
+	"${DEST}/linux-panic"
+	"${DEST}/linux-panic-crash"
+	"${DEST}/crash/crash_init.c"
+	"${DEST}/crash/build-initramfs.sh"
+	"${DEST}/packaging/build-deb.sh"
+	"${DEST}/systemd/linux-panic-crashkexec.service"
+)
+if [[ -n "${U_PFX:-}" ]]; then
+	REQUIRE_SIGNATURE=1 "${ROOT_DIR}/tools/sign-files.sh" --cert U \
+		--cert-dir "${DEST}/signatures" "${SIGN_FILES[@]}"
+else
+	printf 'package: warning: U_PFX not set; archive contains unsigned files\n' >&2
+fi
 
 tar -C "$STAGING_DIR" -czf "$ARCHIVE" "$PACKAGE"
 chmod 0644 "$ARCHIVE"

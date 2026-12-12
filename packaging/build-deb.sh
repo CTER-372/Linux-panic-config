@@ -62,6 +62,24 @@ install -m 0644 "${ROOT_DIR}/README.md" "$DOC_DIR/README.md"
 install -m 0644 "${ROOT_DIR}/LICENSE" "$DOC_DIR/LICENSE"
 install -m 0644 "${ROOT_DIR}/packaging/debian/copyright" "$DOC_DIR/copyright"
 
+SIGN_FILES=(
+	"${STAGING_DIR}/usr/bin/linux-panic"
+	"${STAGING_DIR}/usr/bin/linux-panic-crash"
+	"${LIB_DIR}/init"
+	"${LIB_DIR}/build-initramfs.sh"
+	"${LIB_DIR}/crash_init.c"
+	"${STAGING_DIR}/lib/systemd/system/linux-panic-crashkexec.service"
+	"$DOC_DIR/README.md"
+	"$DOC_DIR/LICENSE"
+	"$DOC_DIR/copyright"
+)
+if [[ -n "${U_PFX:-}" ]]; then
+	REQUIRE_SIGNATURE=1 "${ROOT_DIR}/tools/sign-files.sh" --cert U \
+		--cert-dir "$LIB_DIR" "${SIGN_FILES[@]}"
+else
+	printf 'build-deb: warning: U_PFX not set; package contains unsigned files\n' >&2
+fi
+
 for script in postinst prerm postrm; do
 	sed "s/@VERSION@/${VERSION}/g" "${ROOT_DIR}/packaging/debian/${script}" \
 		> "${STAGING_DIR}/DEBIAN/${script}"

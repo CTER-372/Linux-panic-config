@@ -100,6 +100,27 @@ linux-panic status
 - `CTER-Userspace-chain.pem`：用户态脚本、源码包、deb 包；
 - `CTER-Kernel-Module-chain.pem`：内核模块（2.0.0 不含 KO，预留）。
 
+安装包和源码包本身也包含签名：构建时先给 `/usr/bin/linux-panic`、崩溃内核 `/init`、构建脚本等文件生成同名 `.sig`，再把它们一起打包；证书链放在 `usr/lib/linux-panic/`（deb）或 `signatures/`（源码包）里。校验包内文件：
+
+```sh
+dpkg-deb -x linux-panic_2.0.0_amd64.deb /tmp/linux-panic-pkg
+openssl cms -verify -binary -inform DER \
+  -in /tmp/linux-panic-pkg/usr/bin/linux-panic.sig \
+  -content /tmp/linux-panic-pkg/usr/bin/linux-panic \
+  -CAfile /tmp/linux-panic-pkg/usr/lib/linux-panic/CTER-Userspace-ca.pem \
+  -purpose any -out /dev/null
+```
+
+发布构建时把证书传进去，包内文件就会被签名：
+
+```sh
+U_PFX=/path/userspace.pfx packaging/build-deb.sh
+U_PFX=/path/userspace.pfx tools/package.sh
+U_PFX=/path/userspace.pfx K_PFX=/path/kernel.pfx tools/sign.sh
+```
+
+没有 `U_PFX` 时仍可构建，但会明确警告：包内文件未签名。
+
 校验全部产物：
 
 ```sh

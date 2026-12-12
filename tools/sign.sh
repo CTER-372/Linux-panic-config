@@ -101,6 +101,10 @@ if [[ -n "$U_PFX" && -f "$U_PFX" ]]; then
 		linux-panic-crash
 		crash/crash_init.c
 		crash/build-initramfs.sh
+		packaging/build-deb.sh
+		tools/package.sh
+		tools/sign-files.sh
+		systemd/linux-panic-crashkexec.service
 		README.md
 		LICENSE
 		dist/SHA256SUMS

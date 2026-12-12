@@ -2,6 +2,10 @@ linux-panic.sig	linux-panic
 linux-panic-crash.sig	linux-panic-crash
 crash_init.c.sig	crash/crash_init.c
 build-initramfs.sh.sig	crash/build-initramfs.sh
+build-deb.sh.sig	packaging/build-deb.sh
+package.sh.sig	tools/package.sh
+sign-files.sh.sig	tools/sign-files.sh
+linux-panic-crashkexec.service.sig	systemd/linux-panic-crashkexec.service
 README.md.sig	README.md
 LICENSE.sig	LICENSE
 SHA256SUMS.sig	dist/SHA256SUMS
