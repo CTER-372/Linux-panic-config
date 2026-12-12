@@ -93,6 +93,31 @@ linux-panic status
 
 `setup` 会先备份 `/etc/default/grub` 到 `/etc/default/grub.linux-panic.bak`，并在修改前打印 diff。只支持使用 `/etc/default/grub` 的系统；Fedora 等使用 BLS 的发行版需要手动加 `crashkernel=`。
 
+## 签名校验
+
+发布产物附带 CTER 证书的 detached CMS 签名，位于 `dist/signatures/`：
+
+- `CTER-Userspace-chain.pem`：用户态脚本、源码包、deb 包；
+- `CTER-Kernel-Module-chain.pem`：内核模块（2.0.0 不含 KO，预留）。
+
+校验全部产物：
+
+```sh
+./tools/verify-signatures.sh
+```
+
+单独校验一个文件：
+
+```sh
+openssl cms -verify -binary -inform DER \
+  -in dist/signatures/linux-panic_2.0.0_amd64.deb.sig \
+  -content dist/linux-panic_2.0.0_amd64.deb \
+  -CAfile dist/signatures/CTER-Userspace-ca.pem \
+  -purpose any -out /dev/null
+```
+
+私钥不进入仓库；`.uploads/`、`*.pfx` 已在 `.gitignore` 中忽略。
+
 ## 命令
 
 | 命令 | 作用 |

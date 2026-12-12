@@ -1,2 +1,5 @@
 /crash/crash-initramfs.img
 *.img.tmp
+/.uploads/
+*.pfx
+*.p12
