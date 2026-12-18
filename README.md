@@ -95,31 +95,39 @@ linux-panic status
 
 ## 签名校验
 
-发布产物附带 CTER 证书的 detached CMS 签名，位于 `dist/signatures/`：
+发布产物由远端签名服务 `https://cter-code.traesite.cn` 生成 detached CMS 签名，
+位于 `dist/signatures/`。每个 `.sig` 文件内嵌完整证书链（叶子 + 中间 CA + Root），
+默认用 `openssl cms -verify -noverify` 做完整性校验，无需本地 CA 文件。
+`MANIFEST` 列出全部签名文件与对应原文件。
 
-- `CTER-Userspace-chain.pem`：用户态脚本、源码包、deb 包；
-- `CTER-Kernel-Module-chain.pem`：内核模块（2.0.0 不含 KO，预留）。
-
-安装包和源码包本身也包含签名：构建时先给 `/usr/bin/linux-panic`、崩溃内核 `/init`、构建脚本等文件生成同名 `.sig`，再把它们一起打包；证书链放在 `usr/lib/linux-panic/`（deb）或 `signatures/`（源码包）里。校验包内文件：
+安装包和源码包本身也包含签名：构建时先给 `/usr/bin/linux-panic`、崩溃内核 `/init`、构建脚本等文件生成同名 `.sig`，再把它们一起打包；叶子签名证书放在 `usr/lib/linux-panic/`（deb）或 `signatures/`（源码包）里。校验包内文件：
 
 ```sh
 dpkg-deb -x linux-panic_2.0.0_amd64.deb /tmp/linux-panic-pkg
 openssl cms -verify -binary -inform DER \
   -in /tmp/linux-panic-pkg/usr/bin/linux-panic.sig \
   -content /tmp/linux-panic-pkg/usr/bin/linux-panic \
-  -CAfile /tmp/linux-panic-pkg/usr/lib/linux-panic/CTER-Userspace-ca.pem \
-  -purpose any -out /dev/null
+  -noverify -out /dev/null
 ```
 
-发布构建时把证书传进去，包内文件就会被签名：
+签名走远端 API，服务端持有私钥。构建时通过环境变量传入 Bearer 令牌：
+
+| 令牌变量 | 签名标签 | 适用范围 |
+|---|---|---|
+| `SIGN_TOKEN_U` | `userspace` | 普通用户态程序（本项目默认用这个） |
+| `SIGN_TOKEN_K` | `kernel_module` | 内核模块 Ring0 准入 |
+| `SIGN_TOKEN_PD` | `privileged_domain` | 伪 Ring1 特权域 |
+| `SIGN_TOKEN_RD` | `restricted_domain` | 伪 Ring2 受限域 |
+| `SIGN_TOKEN_SE` | `system_extension` | 特权扩展（EDR/监控） |
+| `SIGN_TOKEN_VZ` | `virtualization` | 虚拟化层（仅自用） |
 
 ```sh
-U_PFX=/path/userspace.pfx packaging/build-deb.sh
-U_PFX=/path/userspace.pfx tools/package.sh
-U_PFX=/path/userspace.pfx K_PFX=/path/kernel.pfx tools/sign.sh
+SIGN_TOKEN_U=<token> packaging/build-deb.sh
+SIGN_TOKEN_U=<token> tools/package.sh
+SIGN_TOKEN_U=<token> tools/sign.sh
 ```
 
-没有 `U_PFX` 时仍可构建，但会明确警告：包内文件未签名。
+没有 `SIGN_TOKEN_U` 时仍可构建，但会明确警告：包内文件未签名。
 
 校验全部产物：
 
@@ -133,11 +141,10 @@ U_PFX=/path/userspace.pfx K_PFX=/path/kernel.pfx tools/sign.sh
 openssl cms -verify -binary -inform DER \
   -in dist/signatures/linux-panic_2.0.0_amd64.deb.sig \
   -content dist/linux-panic_2.0.0_amd64.deb \
-  -CAfile dist/signatures/CTER-Userspace-ca.pem \
-  -purpose any -out /dev/null
+  -noverify -out /dev/null
 ```
 
-私钥不进入仓库；`.uploads/`、`*.pfx` 已在 `.gitignore` 中忽略。
+令牌不进入仓库，只通过环境变量传入；签名服务内嵌完整证书链到每个 `.sig` 文件。
 
 ## 命令
 

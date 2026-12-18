@@ -73,11 +73,11 @@ SIGN_FILES=(
 	"$DOC_DIR/LICENSE"
 	"$DOC_DIR/copyright"
 )
-if [[ -n "${U_PFX:-}" ]]; then
+if [[ -n "${SIGN_TOKEN_U:-}" ]]; then
 	REQUIRE_SIGNATURE=1 "${ROOT_DIR}/tools/sign-files.sh" --cert U \
 		--cert-dir "$LIB_DIR" "${SIGN_FILES[@]}"
 else
-	printf 'build-deb: warning: U_PFX not set; package contains unsigned files\n' >&2
+	printf 'build-deb: warning: SIGN_TOKEN_U not set; package contains unsigned files\n' >&2
 fi
 
 for script in postinst prerm postrm; do
