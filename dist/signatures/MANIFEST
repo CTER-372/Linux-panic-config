@@ -13,9 +13,6 @@ package.sh.sig	tools/package.sh
 sign-files.sh.sig	tools/sign-files.sh
 sign.sh.sig	tools/sign.sh
 verify-signatures.sh.sig	tools/verify-signatures.sh
-README.md.sig	README.md
-LICENSE.sig	LICENSE
-.gitignore.sig	.gitignore
 linux-panic_2.0.0_amd64.deb.sig	dist/linux-panic_2.0.0_amd64.deb
 linux-panic-2.0.0-x86_64.tar.gz.sig	dist/linux-panic-2.0.0-x86_64.tar.gz
 SHA256SUMS.sig	dist/SHA256SUMS

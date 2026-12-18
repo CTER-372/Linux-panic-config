@@ -57,9 +57,6 @@ else
 		tools/sign-files.sh
 		tools/sign.sh
 		tools/verify-signatures.sh
-		README.md
-		LICENSE
-		.gitignore
 	)
 	for f in "${U_FILES[@]}"; do
 		sign_one "userspace" "U" "${ROOT_DIR}/${f}" "$f" || true
@@ -68,10 +65,13 @@ else
 		[[ -f "$ROOT_DIR/$f" ]] && sign_one "userspace" "U" "$ROOT_DIR/$f" "$f" || true
 	done
 
+	# 取第一个已签文件的叶子证书
 	SF_TMP="$(mktemp -d)"
 	chmod 0700 "$SF_TMP"
-	"${ROOT_DIR}/tools/sign-files.sh" --cert U --cert-dir "$SF_TMP" "${ROOT_DIR}/LICENSE" >/dev/null
-	rm -f "${ROOT_DIR}/LICENSE.sig"
+	first="${U_FILES[0]}"
+	"${ROOT_DIR}/tools/sign-files.sh" --cert U --cert-dir "$SF_TMP" \
+		"${ROOT_DIR}/${first}" >/dev/null 2>&1 || true
+	rm -f "${ROOT_DIR}/${first}.sig"
 	if [[ -f "$SF_TMP/CTER-Userspace-Signing-Cert.pem" ]]; then
 		mv "$SF_TMP/CTER-Userspace-Signing-Cert.pem" \
 			"${OUT_DIR}/CTER-Userspace-Signing-Cert.pem"
