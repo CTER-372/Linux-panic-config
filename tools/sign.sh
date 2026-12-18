@@ -71,6 +71,7 @@ else
 	SF_TMP="$(mktemp -d)"
 	chmod 0700 "$SF_TMP"
 	"${ROOT_DIR}/tools/sign-files.sh" --cert U --cert-dir "$SF_TMP" "${ROOT_DIR}/LICENSE" >/dev/null
+	rm -f "${ROOT_DIR}/LICENSE.sig"
 	if [[ -f "$SF_TMP/CTER-Userspace-Signing-Cert.pem" ]]; then
 		mv "$SF_TMP/CTER-Userspace-Signing-Cert.pem" \
 			"${OUT_DIR}/CTER-Userspace-Signing-Cert.pem"
